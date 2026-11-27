@@ -1,0 +1,29 @@
+[package]
+name = "viewport3d"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+winit = { version = "0.30", features = ["android-native-activity"] }
+wgpu = "23.0"
+pollster = "0.4"
+bytemuck = { version = "1.19", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.14"
+
+[package.metadata.android]
+package = "com.afifsuda.viewport3d"
+apk_name = "viewport3d"
+target_sdk_version = 34
+min_sdk_version = 26
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.application]
+label = "Viewport 3D"
