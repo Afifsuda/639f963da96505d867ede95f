@@ -1,6 +1,8 @@
 //! Native Rust foundation for the Kamera UI. No WebView is used.
 use std::sync::Arc;
 use winit::{application::ApplicationHandler, event::WindowEvent, event_loop::{ActiveEventLoop, EventLoop}, window::{Window, WindowId}};
+#[cfg(target_os = "android")]
+use winit::platform::android::{activity::AndroidApp, EventLoopBuilderExtAndroid};
 
 struct App { window: Option<Arc<Window>>, state: Option<State> }
 struct State { surface: wgpu::Surface<'static>, device: wgpu::Device, queue: wgpu::Queue, config: wgpu::SurfaceConfiguration }
@@ -14,6 +16,28 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) { match event { WindowEvent::CloseRequested => el.exit(), WindowEvent::RedrawRequested => self.draw(), WindowEvent::Resized(size) => if let Some(s) = self.state.as_mut() { s.config.width = size.width.max(1); s.config.height = size.height.max(1); s.surface.configure(&s.device, &s.config); }, _ => {} } }
 }
 
-#[cfg_attr(target_os = "android", no_mangle)]
-pub fn run() { #[cfg(target_os = "android")] android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info)); EventLoop::new().unwrap().run_app(&mut App::new()).unwrap(); }
-fn main() { run(); }
+fn install_panic_logger() {
+    std::panic::set_hook(Box::new(|info| {
+        log::error!("FATAL PANIC: {info}");
+        #[cfg(not(target_os = "android"))]
+        eprintln!("FATAL PANIC: {info}");
+    }));
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+fn android_main(app: AndroidApp) {
+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Trace));
+    install_panic_logger();
+    log::info!("Starting native UI activity");
+    let event_loop = EventLoop::builder().with_android_app(app).build().expect("create Android event loop");
+    if let Err(error) = event_loop.run_app(&mut App::new()) {
+        log::error!("Event loop stopped with error: {error}");
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn main() {
+    install_panic_logger();
+    EventLoop::new().expect("create event loop").run_app(&mut App::new()).expect("run event loop");
+}
