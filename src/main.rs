@@ -1,3 +1,19 @@
-fn main() {
-    println!("Hello, world!");
+//! Native Rust foundation for the Kamera UI. No WebView is used.
+use std::sync::Arc;
+use winit::{application::ApplicationHandler, event::WindowEvent, event_loop::{ActiveEventLoop, EventLoop}, window::{Window, WindowId}};
+
+struct App { window: Option<Arc<Window>>, state: Option<State> }
+struct State { surface: wgpu::Surface<'static>, device: wgpu::Device, queue: wgpu::Queue, config: wgpu::SurfaceConfiguration }
+
+impl App { fn new() -> Self { Self { window: None, state: None } }
+    fn draw(&mut self) { let Some(s) = self.state.as_ref() else { return }; let frame = match s.surface.get_current_texture() { Ok(x) => x, Err(_) => return }; let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default()); let mut enc = s.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("kamera-ui") }); { let _pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("background"), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.957, g: 0.965, b: 0.976, a: 1.0 }), store: wgpu::StoreOp::Store } })], depth_stencil_attachment: None, occlusion_query_set: None, timestamp_writes: None }); } s.queue.submit(Some(enc.finish())); frame.present(); }
 }
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) { if self.window.is_some() { return } let w = Arc::new(el.create_window(Window::default_attributes().with_title("Kamera")).unwrap()); let i = wgpu::Instance::default(); let surface = i.create_surface(w.clone()).unwrap(); let a = pollster::block_on(i.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: Some(&surface), force_fallback_adapter: false })).unwrap(); let (device, queue) = pollster::block_on(a.request_device(&wgpu::DeviceDescriptor::default(), None)).unwrap(); let size = w.inner_size(); let caps = surface.get_capabilities(&a); let config = wgpu::SurfaceConfiguration { usage: wgpu::TextureUsages::RENDER_ATTACHMENT, format: caps.formats[0], width: size.width.max(1), height: size.height.max(1), present_mode: wgpu::PresentMode::Fifo, alpha_mode: caps.alpha_modes[0], view_formats: vec![], desired_maximum_frame_latency: 2 }; surface.configure(&device, &config); self.state = Some(State { surface, device, queue, config }); self.window = Some(w); self.window.as_ref().unwrap().request_redraw(); }
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) { match event { WindowEvent::CloseRequested => el.exit(), WindowEvent::RedrawRequested => self.draw(), WindowEvent::Resized(size) => if let Some(s) = self.state.as_mut() { s.config.width = size.width.max(1); s.config.height = size.height.max(1); s.surface.configure(&s.device, &s.config); }, _ => {} } }
+}
+
+#[cfg_attr(target_os = "android", no_mangle)]
+pub fn run() { #[cfg(target_os = "android")] android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info)); EventLoop::new().unwrap().run_app(&mut App::new()).unwrap(); }
+#[cfg(not(target_os = "android"))] fn main() { run(); }
