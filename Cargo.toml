@@ -2,8 +2,10 @@
 name = "kamera_native"
 version = "0.1.0"
 edition = "2021"
+autobins = false
 
 [lib]
+path = "src/main.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
