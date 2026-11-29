@@ -16,4 +16,4 @@ impl ApplicationHandler for App {
 
 #[cfg_attr(target_os = "android", no_mangle)]
 pub fn run() { #[cfg(target_os = "android")] android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info)); EventLoop::new().unwrap().run_app(&mut App::new()).unwrap(); }
-#[cfg(not(target_os = "android"))] fn main() { run(); }
+fn main() { run(); }
