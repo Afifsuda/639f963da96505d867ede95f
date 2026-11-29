@@ -20,13 +20,26 @@ jobs:
         with:
           targets: aarch64-linux-android
 
+      - name: Cache Rust and Android build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-apk
+            target
+            ~/.gradle/caches
+          key: ${{ runner.os }}-cargo-apk-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-apk-
+
       - name: Setup Android SDK and NDK
         uses: android-actions/setup-android@v3
         with:
           packages: platforms;android-34 build-tools;34.0.0 ndk;26.3.11579264
 
       - name: Install cargo-apk
-        run: cargo install cargo-apk --locked
+        run: command -v cargo-apk >/dev/null || cargo install cargo-apk --locked
 
       - name: Build release APK
         env:
