@@ -1,18 +1,15 @@
 use std::sync::{Arc, Mutex};
 
-use egui_wgpu::{Renderer, ScreenDescriptor};
-use egui_winit::State as EguiWinit;
 #[cfg(target_os = "android")]
 use winit::platform::android::{activity::AndroidApp, EventLoopBuilderExtAndroid};
 use winit::{
     application::ApplicationHandler,
-    event::WindowEvent,
+    event::{ElementState, Ime, Key, NamedKey, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     window::{Window, WindowId},
 };
 
-use crate::shaders::Backdrop;
-use crate::{chat_data, input::ChatInput, renderer};
+use crate::{chat_data, input::ChatInput, renderer::UiRenderer};
 
 #[cfg(target_os = "android")]
 type PlatformContext = AndroidApp;
@@ -26,6 +23,10 @@ struct App {
     input: ChatInput,
     messages: Vec<chat_data::Message>,
     copied_gpu_error: Option<String>,
+    focused: bool,
+    scroll: crate::scroll::ChatScroll,
+    last_touch_y: f32,
+    scrolling: bool,
 }
 
 struct State {
@@ -33,10 +34,7 @@ struct State {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
-    ctx: egui::Context,
-    egui: EguiWinit,
-    renderer: Renderer,
-    backdrop: Backdrop,
+    renderer: UiRenderer,
     gpu_error: Arc<Mutex<Option<String>>>,
 }
 
@@ -49,6 +47,13 @@ impl App {
             input: ChatInput::default(),
             messages: chat_data::initial_messages(),
             copied_gpu_error: None,
+            focused: false,
+            scroll: crate::scroll::ChatScroll {
+                content_height: 12000.0,
+                ..Default::default()
+            },
+            last_touch_y: 0.0,
+            scrolling: false,
         }
     }
 
@@ -57,60 +62,31 @@ impl App {
         let (Some(window), Some(state)) = (self.window.as_ref(), self.state.as_mut()) else {
             return;
         };
-        let raw = state.egui.take_egui_input(window);
         let gpu_error = state.gpu_error.lock().ok().and_then(|error| error.clone());
         if let Some(error) = gpu_error.as_ref() {
             if self.copied_gpu_error.as_ref() != Some(error) {
                 report_error(platform, error);
-                state.ctx.copy_text(error.clone());
                 self.copied_gpu_error = Some(error.clone());
             }
         }
-        let output = state.ctx.run(raw, |ctx| {
-            renderer::draw_ui(
-                ctx,
-                &mut self.input,
-                &mut self.messages,
-                gpu_error.as_deref(),
-            );
-        });
-        state
-            .egui
-            .handle_platform_output(window, output.platform_output);
-        for (id, delta) in &output.textures_delta.set {
-            state
-                .renderer
-                .update_texture(&state.device, &state.queue, *id, delta);
-        }
-        let jobs = state.ctx.tessellate(output.shapes, output.pixels_per_point);
         let size = window.inner_size();
-        state.backdrop.prepare(
-            &state.queue,
-            size.width,
-            size.height,
-            window.scale_factor() as f32,
-        );
-        let screen = ScreenDescriptor {
-            size_in_pixels: [size.width, size.height],
-            pixels_per_point: output.pixels_per_point,
-        };
         let frame = match state.surface.get_current_texture() {
             Ok(frame) => frame,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                let message = "GPU surface was lost or outdated; it is being recreated.";
-                report_error(platform, message);
-                if let Ok(mut error) = state.gpu_error.lock() {
-                    *error = Some(message.into());
+                let msg = "GPU surface was lost or outdated; recreating surface.";
+                report_error(platform, msg);
+                if let Ok(mut e) = state.gpu_error.lock() {
+                    *e = Some(msg.into());
                 }
                 state.surface.configure(&state.device, &state.config);
                 window.request_redraw();
                 return;
             }
             Err(error) => {
-                let message = format!("GPU surface frame failed: {error}");
-                report_error(platform, &message);
-                if let Ok(mut diagnostic) = state.gpu_error.lock() {
-                    *diagnostic = Some(message);
+                let msg = format!("GPU surface frame failed: {error}");
+                report_error(platform, &msg);
+                if let Ok(mut e) = state.gpu_error.lock() {
+                    *e = Some(msg);
                 }
                 window.request_redraw();
                 return;
@@ -120,14 +96,11 @@ impl App {
         let mut encoder = state
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("kamera-native-ui"),
+                label: Some("kamera-shader-chat-ui"),
             });
-        state
-            .renderer
-            .update_buffers(&state.device, &state.queue, &mut encoder, &jobs, &screen);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("kamera-sdf-backdrop"),
+                label: Some("kamera-wgsl-ui"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
@@ -145,32 +118,22 @@ impl App {
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
-            state.backdrop.draw(&mut pass);
-        }
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("kamera-chat-ui"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                occlusion_query_set: None,
-                timestamp_writes: None,
-            });
-            state
-                .renderer
-                .render(&mut pass.forget_lifetime(), &jobs, &screen);
+            state.renderer.render(
+                &state.device,
+                &state.queue,
+                &mut pass,
+                size.width,
+                size.height,
+                window.scale_factor() as f32,
+                &self.input,
+                &self.messages,
+                gpu_error.as_deref(),
+                self.focused,
+                self.scroll.offset,
+            );
         }
         state.queue.submit(Some(encoder.finish()));
         frame.present();
-        for id in &output.textures_delta.free {
-            state.renderer.free_texture(id);
-        }
     }
 }
 
@@ -181,145 +144,223 @@ impl ApplicationHandler for App {
         }
         let window =
             match event_loop.create_window(Window::default_attributes().with_title("Kamera")) {
-                Ok(window) => Arc::new(window),
-                Err(error) => {
-                    report_error(&self.platform, &format!("Window creation failed: {error}"));
+                Ok(w) => Arc::new(w),
+                Err(e) => {
+                    report_error(&self.platform, &format!("Window creation failed: {e}"));
                     return;
                 }
             };
+        window.set_ime_allowed(true);
         let instance = wgpu::Instance::default();
         let surface = match instance.create_surface(window.clone()) {
-            Ok(surface) => surface,
-            Err(error) => {
-                report_error(
-                    &self.platform,
-                    &format!("GPU surface creation failed: {error}"),
-                );
+            Ok(s) => s,
+            Err(e) => {
+                report_error(&self.platform, &format!("GPU surface creation failed: {e}"));
                 return;
             }
         };
-        let request_adapter = |power_preference| {
+        let adapter = |power_preference| {
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference,
                 compatible_surface: Some(&surface),
                 force_fallback_adapter: false,
             }))
         };
-        let adapter = request_adapter(wgpu::PowerPreference::HighPerformance)
-            .or_else(|| request_adapter(wgpu::PowerPreference::LowPower));
-        let adapter = match adapter {
-            Some(adapter) => adapter,
-            None => {
-                report_error(
-                    &self.platform,
-                    "No compatible GPU adapter was found using high-performance or low-power selection",
-                );
-                return;
-            }
+        let Some(adapter) = adapter(wgpu::PowerPreference::HighPerformance)
+            .or_else(|| adapter(wgpu::PowerPreference::LowPower))
+        else {
+            report_error(&self.platform, "No compatible GPU adapter was found");
+            return;
         };
-        let device_descriptor = wgpu::DeviceDescriptor {
+        let descriptor = wgpu::DeviceDescriptor {
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
         };
-        let (device, queue) =
-            match pollster::block_on(adapter.request_device(&device_descriptor, None)) {
-                Ok(pair) => pair,
-                Err(error) => {
-                    report_error(
-                        &self.platform,
-                        &format!("GPU device creation failed: {error}"),
-                    );
-                    return;
-                }
-            };
+        let (device, queue) = match pollster::block_on(adapter.request_device(&descriptor, None)) {
+            Ok(pair) => pair,
+            Err(e) => {
+                report_error(&self.platform, &format!("GPU device creation failed: {e}"));
+                return;
+            }
+        };
         let gpu_error = Arc::new(Mutex::new(None::<String>));
         let error_slot = gpu_error.clone();
-        let redraw_window = Arc::downgrade(&window);
+        let redraw = Arc::downgrade(&window);
         device.on_uncaptured_error(Box::new(move |error| {
-            let message = format!("Uncaptured wgpu error: {error}");
-            log::error!("{message}");
+            let msg = format!("Uncaptured wgpu error: {error}");
+            log::error!("{msg}");
             if let Ok(mut diagnostic) = error_slot.lock() {
-                *diagnostic = Some(message);
+                *diagnostic = Some(msg);
             }
-            if let Some(window) = redraw_window.upgrade() {
+            if let Some(window) = redraw.upgrade() {
                 window.request_redraw();
             }
         }));
         let size = window.inner_size();
-        let capabilities = surface.get_capabilities(&adapter);
-        if capabilities.formats.is_empty() || capabilities.alpha_modes.is_empty() {
+        let caps = surface.get_capabilities(&adapter);
+        if caps.formats.is_empty() || caps.alpha_modes.is_empty() {
             report_error(
                 &self.platform,
-                "GPU surface returned no supported pixel format or alpha mode",
+                "GPU surface returned no supported format or alpha mode",
             );
             return;
         }
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: capabilities
+            format: caps
                 .formats
                 .iter()
                 .copied()
                 .find(wgpu::TextureFormat::is_srgb)
-                .or_else(|| capabilities.formats.first().copied())
-                .unwrap_or(capabilities.formats[0]),
+                .unwrap_or(caps.formats[0]),
             width: size.width.max(1),
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: capabilities.alpha_modes[0],
+            alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
-        let ctx = egui::Context::default();
-        let egui_state = EguiWinit::new(
-            ctx.clone(),
-            egui::ViewportId::ROOT,
-            window.as_ref(),
-            Some(window.scale_factor() as f32),
-            None,
-            Some(2048),
-        );
-        let renderer = Renderer::new(&device, config.format, None, 1, false);
-        let backdrop = Backdrop::new(&device, config.format);
+        let renderer = UiRenderer::new(&device, &queue, config.format);
         self.state = Some(State {
             surface,
             device,
             queue,
             config,
-            ctx,
-            egui: egui_state,
             renderer,
-            backdrop,
             gpu_error,
         });
         self.window = Some(window.clone());
         window.request_redraw();
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        if let (Some(window), Some(state)) = (self.window.as_ref(), self.state.as_mut()) {
-            let response = state.egui.on_window_event(window, &event);
-            if response.repaint {
-                window.request_redraw();
-            }
-        }
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => self.render(),
             WindowEvent::Resized(size) => {
-                if let Some(state) = self.state.as_mut() {
-                    state.config.width = size.width.max(1);
-                    state.config.height = size.height.max(1);
-                    state.surface.configure(&state.device, &state.config);
+                if let Some(s) = self.state.as_mut() {
+                    s.config.width = size.width.max(1);
+                    s.config.height = size.height.max(1);
+                    s.surface.configure(&s.device, &s.config);
+                }
+                if let Some(w) = self.window.as_ref() {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                if self.focused {
+                    self.input.draft.push_str(&text);
+                }
+                if let Some(w) = self.window.as_ref() {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                match event.logical_key {
+                    Key::Named(NamedKey::Enter) => {
+                        self.input.submit(&mut self.messages);
+                    }
+                    Key::Named(NamedKey::Backspace) => {
+                        if let Some(start) =
+                            crate::glyph_atlas::grapheme_boundaries(&self.input.draft)
+                                .get(
+                                    crate::glyph_atlas::grapheme_boundaries(&self.input.draft)
+                                        .len()
+                                        .saturating_sub(2),
+                                )
+                                .copied()
+                        {
+                            self.input.draft.truncate(start);
+                        }
+                    }
+                    _ => {}
+                }
+                if let Some(w) = self.window.as_ref() {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::Touch(touch) => match touch.phase {
+                TouchPhase::Started => {
+                    let x = touch.location.x as f32;
+                    let y = touch.location.y as f32;
+                    self.last_touch_y = y;
+                    let height = self
+                        .window
+                        .as_ref()
+                        .map(|w| w.inner_size().height as f32)
+                        .unwrap_or(0.0);
+                    let composer_y = height
+                        - 68.0
+                            * self
+                                .window
+                                .as_ref()
+                                .map(|w| w.scale_factor() as f32)
+                                .unwrap_or(1.0);
+                    self.scrolling = y < composer_y;
+                    if !self.scrolling {
+                        self.handle_touch(x, y);
+                    }
+                }
+                TouchPhase::Moved if self.scrolling => {
+                    let y = touch.location.y as f32;
+                    self.scroll.drag(self.last_touch_y - y);
+                    self.last_touch_y = y;
+                    if let Some(w) = self.window.as_ref() {
+                        w.request_redraw();
+                    }
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled => self.scrolling = false,
+                _ => {}
+            },
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(w) = self.window.as_ref() {
+                    w.request_redraw();
+                }
+                let _ = position;
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } => {
+                if let Some(w) = self.window.as_ref() {
+                    let size = w.inner_size();
+                    self.handle_touch(size.width as f32 * 0.5, size.height as f32 - 28.0);
                 }
             }
             _ => {}
         }
-        let _ = id;
     }
-
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {}
+}
+
+impl App {
+    fn handle_touch(&mut self, x: f32, y: f32) {
+        let Some(window) = self.window.as_ref() else {
+            return;
+        };
+        let size = window.inner_size();
+        let d = window.scale_factor() as f32;
+        let margin = 16.0 * d;
+        let cy = size.height as f32 - margin - 52.0 * d;
+        let cw = (size.width as f32 - 2.0 * margin).min(680.0 * d);
+        let cx = (size.width as f32 - cw) * 0.5;
+        let b = 40.0 * d;
+        let send = cx + cw - b - 6.0 * d;
+        if y >= cy && x >= send {
+            self.input.submit(&mut self.messages);
+        } else if y >= cy && x >= cx + b + 12.0 * d {
+            self.focused = true;
+            window.set_ime_allowed(true);
+            let _ = window.set_ime_cursor_area(
+                winit::dpi::PhysicalPosition::new(x as f64, y as f64),
+                winit::dpi::PhysicalSize::new(2, 24),
+            );
+        } else {
+            self.focused = false;
+        }
+        window.request_redraw();
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -335,7 +376,6 @@ pub fn run_android(app: AndroidApp) {
         log::error!("event loop: {error}");
     }
 }
-
 #[cfg(not(target_os = "android"))]
 pub fn run_desktop() {
     EventLoop::new()
@@ -348,10 +388,9 @@ pub fn run_desktop() {
 fn report_error(app: &AndroidApp, message: &str) {
     log::error!("KAMERA_STARTUP_OR_GPU_ERROR: {message}");
     if let Err(error) = copy_error_to_clipboard(app, message) {
-        log::error!("Could not copy the Kamera error to clipboard: {error}");
+        log::error!("Could not copy Kamera error to clipboard: {error}");
     }
 }
-
 #[cfg(not(target_os = "android"))]
 fn report_error(_platform: &PlatformContext, message: &str) {
     log::error!("KAMERA_STARTUP_OR_GPU_ERROR: {message}");
@@ -360,18 +399,17 @@ fn report_error(_platform: &PlatformContext, message: &str) {
 #[cfg(target_os = "android")]
 fn copy_error_to_clipboard(app: &AndroidApp, message: &str) -> Result<(), String> {
     use jni::{jni_sig, jni_str, objects::JValue, refs::Global, JavaVM};
-
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
     vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-        let activity_raw = app.activity_as_ptr().cast();
-        let activity = unsafe { env.as_cast_raw::<Global<jni::objects::JObject>>(&activity_raw)? };
-        let service_name = env.new_string("clipboard")?;
+        let raw = app.activity_as_ptr().cast();
+        let activity = unsafe { env.as_cast_raw::<Global<jni::objects::JObject>>(&raw)? };
+        let service = env.new_string("clipboard")?;
         let clipboard = env
             .call_method(
                 activity.as_ref(),
                 jni_str!("getSystemService"),
                 jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
-                &[JValue::Object(service_name.as_ref())],
+                &[JValue::Object(service.as_ref())],
             )?
             .l()?;
         let label = env.new_string("Kamera GPU error")?;
@@ -397,5 +435,5 @@ fn copy_error_to_clipboard(app: &AndroidApp, message: &str) -> Result<(), String
         )?;
         Ok(())
     })
-    .map_err(|error| error.to_string())
+    .map_err(|e| e.to_string())
 }

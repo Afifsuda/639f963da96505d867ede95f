@@ -1,22 +1,7 @@
-//! Text measurement is supplied by egui's native GPU font atlas.
-use egui::{FontId, Ui};
-
-pub fn measure(ui: &Ui, text: &str) -> f32 {
-    ui.fonts(|fonts| {
-        fonts
-            .layout_no_wrap(
-                text.to_owned(),
-                FontId::proportional(15.0),
-                egui::Color32::WHITE,
-            )
-            .size()
-            .x
-    })
-}
+//! Unicode cursor helpers used with glyphon’s GPU glyph atlas.
+use unicode_segmentation::UnicodeSegmentation;
 
 pub fn grapheme_boundaries(text: &str) -> Vec<usize> {
-    use unicode_segmentation::UnicodeSegmentation;
-
     let mut boundaries: Vec<_> = text
         .grapheme_indices(true)
         .map(|(index, _)| index)
@@ -26,5 +11,5 @@ pub fn grapheme_boundaries(text: &str) -> Vec<usize> {
 }
 
 pub fn max_text_width(available: f32) -> f32 {
-    ((available * 0.74).min(250.0) - 28.0).max(80.0)
+    ((available * 0.74).min(560.0) - 28.0).max(64.0)
 }
