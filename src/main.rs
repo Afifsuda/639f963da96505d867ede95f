@@ -1,19 +1,17 @@
 //! Native chat UI rendered by wgpu + egui. No WebView.
 use std::sync::Arc;
 
-use egui::{
-    Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Stroke, TextEdit, Vec2,
-};
+use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Stroke, TextEdit, Vec2};
 use egui_wgpu::{Renderer, ScreenDescriptor};
 use egui_winit::State as EguiWinit;
+#[cfg(target_os = "android")]
+use winit::platform::android::{activity::AndroidApp, EventLoopBuilderExtAndroid};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, EventLoop},
     window::{Window, WindowId},
 };
-#[cfg(target_os = "android")]
-use winit::platform::android::{activity::AndroidApp, EventLoopBuilderExtAndroid};
 
 const PAGE: Color32 = Color32::from_rgb(244, 246, 249);
 const BLUE: Color32 = Color32::from_rgb(37, 99, 235);
@@ -45,12 +43,30 @@ struct State {
 impl App {
     fn new() -> Self {
         let samples = [
-            (false, "Ini pesan riwayat lama di bagian paling atas buat tes scroll panjang 📜"),
-            (true, "Oke sip, chat ini sekarang dirender native dengan Rust dan wgpu!"),
-            (false, "Bubble menyesuaikan teks pendek dan panjang, termasuk kata tanpa spasi."),
-            (true, "Teks panjang tetap wrap rapi dan tidak meluber keluar layar."),
-            (false, "Scroll chat mendukung sentuhan dan bisa digeser dengan halus ⚡"),
-            (true, "Cursor serta seleksi teks memakai kontrol native egui 🦀"),
+            (
+                false,
+                "Ini pesan riwayat lama di bagian paling atas buat tes scroll panjang 📜",
+            ),
+            (
+                true,
+                "Oke sip, chat ini sekarang dirender native dengan Rust dan wgpu!",
+            ),
+            (
+                false,
+                "Bubble menyesuaikan teks pendek dan panjang, termasuk kata tanpa spasi.",
+            ),
+            (
+                true,
+                "Teks panjang tetap wrap rapi dan tidak meluber keluar layar.",
+            ),
+            (
+                false,
+                "Scroll chat mendukung sentuhan dan bisa digeser dengan halus ⚡",
+            ),
+            (
+                true,
+                "Cursor serta seleksi teks memakai kontrol native egui 🦀",
+            ),
             (false, "Coba ketik pesan baru lewat kolom di bagian bawah."),
         ];
         let messages = (0..120)
@@ -92,30 +108,31 @@ impl App {
                     .show(ui, |ui| {
                         let max_bubble_width = (ui.available_width() * 0.78).min(480.0);
                         for message in messages.iter() {
-                            ui.horizontal(|ui| {
-                                let remaining = ui.available_width();
-                                let bubble = Frame::new()
-                                    .fill(if message.mine { BLUE } else { Color32::WHITE })
-                                    .stroke(if message.mine {
-                                        Stroke::NONE
-                                    } else {
-                                        Stroke::new(0.5, Color32::from_gray(228))
-                                    })
-                                    .corner_radius(CornerRadius::same(18))
-                                    .inner_margin(Margin::symmetric(14, 10));
-                                let text_color = if message.mine { Color32::WHITE } else { INK };
-
-                                if message.mine {
-                                    ui.add_space((remaining - max_bubble_width).max(0.0));
-                                }
+                            let bubble = Frame::new()
+                                .fill(if message.mine { BLUE } else { Color32::WHITE })
+                                .stroke(if message.mine {
+                                    Stroke::NONE
+                                } else {
+                                    Stroke::new(0.5, Color32::from_gray(228))
+                                })
+                                .corner_radius(CornerRadius::same(18))
+                                .inner_margin(Margin::symmetric(14, 10));
+                            let text_color = if message.mine { Color32::WHITE } else { INK };
+                            let mut add_bubble = |ui: &mut egui::Ui| {
                                 bubble.show(ui, |ui| {
                                     ui.set_max_width(max_bubble_width);
                                     ui.label(RichText::new(&message.text).color(text_color));
                                 });
-                                if !message.mine {
-                                    ui.add_space((remaining - max_bubble_width).max(0.0));
-                                }
-                            });
+                            };
+                            if message.mine {
+                                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                                    add_bubble(ui);
+                                });
+                            } else {
+                                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                                    add_bubble(ui);
+                                });
+                            }
                             ui.add_space(9.0);
                         }
                     });
@@ -123,35 +140,52 @@ impl App {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let available = ui.available_width();
-                    let plus = ui.add_sized(
+                    let _plus = ui.add_sized(
                         Vec2::new(42.0, 46.0),
                         egui::Button::new(RichText::new("＋").size(23.0).color(INK))
                             .fill(Color32::WHITE)
                             .stroke(Stroke::new(0.5, Color32::from_gray(225)))
                             .corner_radius(23),
                     );
-                    let _ = plus.clicked();
+                    ui.add_space(8.0);
+                    let capsule_width = (available - 50.0).max(80.0);
+                    let mut response = None;
+                    let mut send_clicked = false;
+                    Frame::new()
+                        .fill(Color32::WHITE)
+                        .stroke(Stroke::new(0.5, Color32::from_gray(225)))
+                        .corner_radius(CornerRadius::same(23))
+                        .inner_margin(Margin::symmetric(6, 4))
+                        .show(ui, |ui| {
+                            ui.set_width(capsule_width - 12.0);
+                            ui.horizontal(|ui| {
+                                let text_width = (ui.available_width() - 44.0).max(32.0);
+                                response = Some(
+                                    ui.add_sized(
+                                        Vec2::new(text_width, 38.0),
+                                        TextEdit::singleline(input)
+                                            .hint_text("Ketik pesan...")
+                                            .desired_width(text_width)
+                                            .margin(Margin::symmetric(8, 8))
+                                            .frame(false),
+                                    ),
+                                );
+                                send_clicked = ui
+                                    .add_sized(
+                                        Vec2::new(38.0, 38.0),
+                                        egui::Button::new(
+                                            RichText::new("➤").size(19.0).color(Color32::WHITE),
+                                        )
+                                        .fill(BLUE)
+                                        .corner_radius(19),
+                                    )
+                                    .clicked();
+                            });
+                        });
 
-                    let send_width = 48.0;
-                    let composer_width = (available - 42.0 - send_width - 16.0).max(40.0);
-                    let response = ui.add_sized(
-                        Vec2::new(composer_width, 46.0),
-                        TextEdit::singleline(input)
-                            .hint_text("Ketik pesan...")
-                            .desired_width(composer_width)
-                            .margin(Margin::symmetric(14, 10))
-                            .frame(true),
-                    );
-                    let send = ui.add_sized(
-                        Vec2::new(send_width, 46.0),
-                        egui::Button::new(RichText::new("➤").size(20.0).color(Color32::WHITE))
-                            .fill(BLUE)
-                            .corner_radius(23),
-                    );
-
-                    let enter = response.lost_focus()
+                    let enter = response.is_some_and(|response| response.lost_focus())
                         && ui.input(|state| state.key_pressed(egui::Key::Enter));
-                    if (send.clicked() || enter) && !input.trim().is_empty() {
+                    if (send_clicked || enter) && !input.trim().is_empty() {
                         messages.push(Message {
                             mine: true,
                             text: input.trim().to_owned(),
@@ -170,10 +204,14 @@ impl App {
         let output = state.ctx.run(raw, |ctx| {
             Self::draw_ui(ctx, &mut self.input, &mut self.messages);
         });
-        state.egui.handle_platform_output(window, output.platform_output);
+        state
+            .egui
+            .handle_platform_output(window, output.platform_output);
 
         for (id, delta) in &output.textures_delta.set {
-            state.renderer.update_texture(&state.device, &state.queue, *id, delta);
+            state
+                .renderer
+                .update_texture(&state.device, &state.queue, *id, delta);
         }
         let jobs = state.ctx.tessellate(output.shapes, output.pixels_per_point);
         let size = window.inner_size();
@@ -199,9 +237,13 @@ impl App {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("kamera-native-ui"),
             });
-        state
-            .renderer
-            .update_buffers(&state.device, &state.queue, &mut encoder, &jobs, &descriptor);
+        state.renderer.update_buffers(
+            &state.device,
+            &state.queue,
+            &mut encoder,
+            &jobs,
+            &descriptor,
+        );
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("kamera-chat-ui"),
@@ -239,13 +281,14 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let window = match event_loop.create_window(Window::default_attributes().with_title("Kamera")) {
-            Ok(window) => Arc::new(window),
-            Err(error) => {
-                log::error!("window creation: {error}");
-                return;
-            }
-        };
+        let window =
+            match event_loop.create_window(Window::default_attributes().with_title("Kamera")) {
+                Ok(window) => Arc::new(window),
+                Err(error) => {
+                    log::error!("window creation: {error}");
+                    return;
+                }
+            };
         let instance = wgpu::Instance::default();
         let surface = match instance.create_surface(window.clone()) {
             Ok(surface) => surface,
@@ -254,18 +297,21 @@ impl ApplicationHandler for App {
                 return;
             }
         };
-        let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        })) {
-            Some(adapter) => adapter,
-            None => {
-                log::error!("No compatible GPU adapter");
-                return;
-            }
-        };
-        let (device, queue) = match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None)) {
+        let adapter =
+            match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+            })) {
+                Some(adapter) => adapter,
+                None => {
+                    log::error!("No compatible GPU adapter");
+                    return;
+                }
+            };
+        let (device, queue) = match pollster::block_on(
+            adapter.request_device(&wgpu::DeviceDescriptor::default(), None),
+        ) {
             Ok(pair) => pair,
             Err(error) => {
                 log::error!("GPU device: {error}");
