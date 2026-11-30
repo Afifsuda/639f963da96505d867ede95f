@@ -16,7 +16,7 @@ unicode-segmentation = "1.12"
 pollster = "0.4"
 log = "0.4"
 egui = "0.30"
-egui-winit = { version = "0.30", default-features = false, features = ["android-game-activity", "android-native-activity"] }
+egui-winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
 egui-wgpu = "0.30"
 
 [target.'cfg(target_os = "android")'.dependencies]
