@@ -217,18 +217,21 @@ impl ApplicationHandler for App {
                 return;
             }
         };
-        let (device, queue) = match pollster::block_on(
-            adapter.request_device(&wgpu::DeviceDescriptor::default(), None),
-        ) {
-            Ok(pair) => pair,
-            Err(error) => {
-                report_error(
-                    &self.platform,
-                    &format!("GPU device creation failed: {error}"),
-                );
-                return;
-            }
+        let device_descriptor = wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            ..Default::default()
         };
+        let (device, queue) =
+            match pollster::block_on(adapter.request_device(&device_descriptor, None)) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    report_error(
+                        &self.platform,
+                        &format!("GPU device creation failed: {error}"),
+                    );
+                    return;
+                }
+            };
         let gpu_error = Arc::new(Mutex::new(None::<String>));
         let error_slot = gpu_error.clone();
         let redraw_window = Arc::downgrade(&window);
