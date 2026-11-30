@@ -11,6 +11,8 @@ crate-type = ["cdylib"]
 [dependencies]
 winit = { version = "0.30", features = ["android-native-activity"] }
 wgpu = "23.0"
+bytemuck = "1.25"
+unicode-segmentation = "1.12"
 pollster = "0.4"
 log = "0.4"
 egui = "0.30"

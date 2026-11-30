@@ -780,6 +780,7 @@ name = "kamera_native"
 version = "0.1.0"
 dependencies = [
  "android_logger",
+ "bytemuck",
  "egui",
  "egui-wgpu",
  "egui-winit",
@@ -787,6 +788,7 @@ dependencies = [
  "pollster",
  "wgpu",
  "winit",
+ "unicode-segmentation",
 ]
 
 [[package]]

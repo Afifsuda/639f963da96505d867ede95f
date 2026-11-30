@@ -15,11 +15,16 @@ pub fn measure(ui: &Ui, text: &str) -> f32 {
 }
 
 pub fn grapheme_boundaries(text: &str) -> Vec<usize> {
-    let mut boundaries: Vec<_> = text.char_indices().map(|(index, _)| index).collect();
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let mut boundaries: Vec<_> = text
+        .grapheme_indices(true)
+        .map(|(index, _)| index)
+        .collect();
     boundaries.push(text.len());
     boundaries
 }
 
-pub fn max_bubble_width(available: f32) -> f32 {
-    (available * 0.78).min(480.0).max(80.0)
+pub fn max_text_width(available: f32) -> f32 {
+    ((available * 0.74).min(250.0) - 28.0).max(80.0)
 }

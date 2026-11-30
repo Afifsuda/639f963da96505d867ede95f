@@ -6,12 +6,15 @@ pub struct Message {
 
 const SAMPLES: &[(bool, &str)] = &[
     (false, "Ini pesan riwayat lama di bagian paling atas buat tes scroll panjang 📜"),
-    (true, "Oke sip, chat ini sekarang dirender native dengan Rust dan wgpu!"),
-    (false, "Bubble menyesuaikan teks pendek dan panjang, termasuk kata tanpa spasi seperti aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!"),
-    (true, "Teks panjang tetap wrap rapi dan tidak meluber keluar layar."),
-    (false, "Scroll chat mendukung sentuhan dan bisa digeser dengan halus ⚡"),
-    (true, "Cursor serta seleksi teks memakai kontrol native egui 🦀"),
-    (false, "Coba ketik pesan baru lewat kolom di bagian bawah."),
+    (true, "Oke sip, coba kita isi 120 bubble chat sekaligus pakai WebGL2 instanced rendering!"),
+    (false, "Sekarang bubble otomatis menyesuaikan lebar teks pendek maupun panjang, termasuk kata tanpa spasi seperti aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!"),
+    (true, "Jadi tidak akan pernah meluber keluar layar meskipun diketik panjang banget!"),
+    (false, "Scroll lambat juga pakai sub-pixel micro-smoothing agar bebas jitter digitizer layar sentuh ⚡"),
+    (true, "Dan pas berhenti meluncur, render loop langsung tidur total (0% GPU/CPU) 🔋"),
+    (false, "Arsitektur seperti ini identik 1:1 dengan wgpu::RenderPass dan winit::ControlFlow::Wait di Rust 🦀"),
+    (true, "Tombol kiri (+) dan tombol kirim sekarang punya efek tekan pegas taktil yang responsif ✨"),
+    (false, "Coba ketik teks panjang atau kata panjang tanpa spasi sekarang 🚀"),
+    (true, "Gas! Bubble bakal otomatis wrap rapi sesuai batas layar 🔥"),
 ];
 
 pub fn initial_messages() -> Vec<Message> {

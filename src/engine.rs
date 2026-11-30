@@ -11,6 +11,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
+use crate::shaders::Backdrop;
 use crate::{chat_data, input::ChatInput, renderer};
 
 struct App {
@@ -28,6 +29,7 @@ struct State {
     ctx: egui::Context,
     egui: EguiWinit,
     renderer: Renderer,
+    backdrop: Backdrop,
 }
 
 impl App {
@@ -58,6 +60,12 @@ impl App {
         }
         let jobs = state.ctx.tessellate(output.shapes, output.pixels_per_point);
         let size = window.inner_size();
+        state.backdrop.prepare(
+            &state.queue,
+            size.width,
+            size.height,
+            window.scale_factor() as f32,
+        );
         let screen = ScreenDescriptor {
             size_in_pixels: [size.width, size.height],
             pixels_per_point: output.pixels_per_point,
@@ -85,7 +93,7 @@ impl App {
             .update_buffers(&state.device, &state.queue, &mut encoder, &jobs, &screen);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("kamera-chat-ui"),
+                label: Some("kamera-sdf-backdrop"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
@@ -96,6 +104,23 @@ impl App {
                             b: 249.0 / 255.0,
                             a: 1.0,
                         }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+            state.backdrop.draw(&mut pass);
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("kamera-chat-ui"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -180,6 +205,7 @@ impl ApplicationHandler for App {
             Some(2048),
         );
         let renderer = Renderer::new(&device, config.format, None, 1, false);
+        let backdrop = Backdrop::new(&device, config.format);
         self.state = Some(State {
             surface,
             device,
@@ -188,6 +214,7 @@ impl ApplicationHandler for App {
             ctx,
             egui: egui_state,
             renderer,
+            backdrop,
         });
         self.window = Some(window.clone());
         window.request_redraw();
@@ -215,11 +242,7 @@ impl ApplicationHandler for App {
         let _ = id;
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(window) = self.window.as_ref() {
-            window.request_redraw();
-        }
-    }
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {}
 }
 
 #[cfg(target_os = "android")]
