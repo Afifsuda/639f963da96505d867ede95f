@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex};
 use winit::platform::android::{activity::AndroidApp, EventLoopBuilderExtAndroid};
 use winit::{
     application::ApplicationHandler,
-    event::{ElementState, Ime, Key, NamedKey, TouchPhase, WindowEvent},
+    event::{ElementState, Ime, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
+    keyboard::{Key, NamedKey},
     window::{Window, WindowId},
 };
 
