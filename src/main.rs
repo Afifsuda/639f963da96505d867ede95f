@@ -1,39 +1,362 @@
 //! Native chat UI rendered by wgpu + egui. No WebView.
 use std::sync::Arc;
-use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Vec2};
+
+use egui::{
+    Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Stroke, TextEdit, Vec2,
+};
 use egui_wgpu::{Renderer, ScreenDescriptor};
 use egui_winit::State as EguiWinit;
-use winit::{application::ApplicationHandler, event::WindowEvent, event_loop::{ActiveEventLoop, EventLoop}, window::{Window, WindowId}};
+use winit::{
+    application::ApplicationHandler,
+    event::WindowEvent,
+    event_loop::{ActiveEventLoop, EventLoop},
+    window::{Window, WindowId},
+};
 #[cfg(target_os = "android")]
 use winit::platform::android::{activity::AndroidApp, EventLoopBuilderExtAndroid};
 
-struct Message { mine: bool, text: String }
-struct App { window: Option<Arc<Window>>, state: Option<State>, input: String, messages: Vec<Message> }
-struct State { surface: wgpu::Surface<'static>, device: wgpu::Device, queue: wgpu::Queue, config: wgpu::SurfaceConfiguration, ctx: egui::Context, egui: EguiWinit, renderer: Renderer }
-impl App { fn new() -> Self { let data = [
-    (false,"Ini pesan riwayat lama di bagian paling atas buat tes scroll panjang 📜"),
-    (true,"Oke sip, coba kita isi 120 bubble chat sekaligus pakai rendering native Rust!"),
-    (false,"Bubble otomatis menyesuaikan lebar teks pendek maupun panjang, termasuk kata tanpa spasi."),
-    (true,"Teks panjang tetap wrap rapi dan tidak meluber keluar layar."),
-    (false,"Scroll chat mendukung sentuhan dan bisa digeser dengan halus ⚡"),
-    (true,"UI ini dirender native dengan wgpu dan egui; tidak memakai WebView 🦀"),
-    (false,"Coba kirim pesan lewat kolom di bawah ini ✨"),
-]; Self { window:None,state:None,input:String::new(),messages:data.iter().map(|(mine,text)|Message{mine:*mine,text:(*text).into()}).collect() } }
-fn ui(&mut self,ctx:&egui::Context){ egui::CentralPanel::default().frame(Frame::new().fill(Color32::from_rgb(244,246,249)).inner_margin(Margin::same(14))).show(ctx,|ui|{
-    ui.horizontal(|ui| { ui.label(RichText::new("●").color(Color32::from_rgb(39,120,235)).size(18.0)); ui.heading("Chat"); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.label(RichText::new("native Rust").small().color(Color32::GRAY));}); });
-    ui.separator();
-    egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false,false]).max_height((ui.available_height()-72.0).max(100.0)).show(ui,|ui|{
-        for msg in &self.messages { ui.horizontal(|ui| { if msg.mine { ui.with_layout(egui::Layout::right_to_left(egui::Align::Min),|ui| { ui.add_sized([ui.available_width().min(330.0),0.0],egui::Label::new(RichText::new(&msg.text).color(Color32::WHITE)).wrap()); }); } else { Frame::new().fill(Color32::WHITE).corner_radius(CornerRadius::same(18)).stroke(Stroke::new(0.5,Color32::from_gray(228))).inner_margin(Margin::symmetric(13,10)).show(ui,|ui|{ui.set_max_width(330.0);ui.label(RichText::new(&msg.text).color(Color32::from_rgb(30,41,59)));}); } }); ui.add_space(9.0); }
-    });
-    ui.add_space(8.0);
-    ui.horizontal(|ui| { let width=ui.available_width(); let response=ui.add_sized([width-54.0,46.0],egui::TextEdit::singleline(&mut self.input).hint_text("Ketik pesan...").desired_width(width-54.0)); let send=ui.add_sized([46.0,46.0],egui::Button::new(RichText::new("➤").size(20.0).color(Color32::WHITE)).fill(Color32::from_rgb(37,99,235)).corner_radius(24)); if send.clicked() || (response.lost_focus() && ui.input(|i|i.key_pressed(egui::Key::Enter))) { let text=self.input.trim().to_owned(); if !text.is_empty(){self.messages.push(Message{mine:true,text});self.input.clear();} } });
-}); }
-fn render(&mut self){let (Some(w),Some(s))=(self.window.as_ref(),self.state.as_mut()) else{return}; let raw=s.egui.take_egui_input(w); let output=s.ctx.run(raw,|ctx|self.ui(ctx)); s.egui.handle_platform_output(w,output.platform_output); for (id,delta) in &output.textures_delta.set{s.renderer.update_texture(&s.device,&s.queue,*id,delta);} let jobs=s.ctx.tessellate(output.shapes,output.pixels_per_point); let size=w.inner_size(); let desc=ScreenDescriptor{size_in_pixels:[size.width,size.height],pixels_per_point:output.pixels_per_point}; let frame=match s.surface.get_current_texture(){Ok(f)=>f,Err(e)=>{log::error!("surface: {e}");return}}; let view=frame.texture.create_view(&Default::default()); let mut encoder=s.device.create_command_encoder(&Default::default()); s.renderer.update_buffers(&s.device,&s.queue,&mut encoder,&jobs,&desc); {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("chat-ui"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&view,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::WHITE),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,occlusion_query_set:None,timestamp_writes:None}); s.renderer.render(&mut pass.forget_lifetime(),&jobs,&desc);} s.queue.submit(Some(encoder.finish()));frame.present();for id in &output.textures_delta.free{s.renderer.free_texture(id);} }
+const PAGE: Color32 = Color32::from_rgb(244, 246, 249);
+const BLUE: Color32 = Color32::from_rgb(37, 99, 235);
+const INK: Color32 = Color32::from_rgb(30, 41, 59);
+const MUTED: Color32 = Color32::from_rgb(100, 116, 139);
+
+struct Message {
+    mine: bool,
+    text: String,
 }
+
+struct App {
+    window: Option<Arc<Window>>,
+    state: Option<State>,
+    input: String,
+    messages: Vec<Message>,
+}
+
+struct State {
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    ctx: egui::Context,
+    egui: EguiWinit,
+    renderer: Renderer,
+}
+
+impl App {
+    fn new() -> Self {
+        let samples = [
+            (false, "Ini pesan riwayat lama di bagian paling atas buat tes scroll panjang 📜"),
+            (true, "Oke sip, chat ini sekarang dirender native dengan Rust dan wgpu!"),
+            (false, "Bubble menyesuaikan teks pendek dan panjang, termasuk kata tanpa spasi."),
+            (true, "Teks panjang tetap wrap rapi dan tidak meluber keluar layar."),
+            (false, "Scroll chat mendukung sentuhan dan bisa digeser dengan halus ⚡"),
+            (true, "Cursor serta seleksi teks memakai kontrol native egui 🦀"),
+            (false, "Coba ketik pesan baru lewat kolom di bagian bawah."),
+        ];
+        let messages = (0..120)
+            .map(|index| {
+                let (mine, text) = samples[index % samples.len()];
+                Message {
+                    mine,
+                    text: format!("#{} — {}", index + 1, text),
+                }
+            })
+            .collect();
+
+        Self {
+            window: None,
+            state: None,
+            input: String::new(),
+            messages,
+        }
+    }
+
+    fn draw_ui(ctx: &egui::Context, input: &mut String, messages: &mut Vec<Message>) {
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(PAGE).inner_margin(Margin::same(14)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("●").color(BLUE).size(18.0));
+                    ui.heading("Kamera");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new("native Rust · wgpu").small().color(MUTED));
+                    });
+                });
+                ui.add_space(6.0);
+
+                let composer_height = 54.0;
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .auto_shrink([false, false])
+                    .max_height((ui.available_height() - composer_height).max(80.0))
+                    .show(ui, |ui| {
+                        let max_bubble_width = (ui.available_width() * 0.78).min(480.0);
+                        for message in messages.iter() {
+                            ui.horizontal(|ui| {
+                                let remaining = ui.available_width();
+                                let bubble = Frame::new()
+                                    .fill(if message.mine { BLUE } else { Color32::WHITE })
+                                    .stroke(if message.mine {
+                                        Stroke::NONE
+                                    } else {
+                                        Stroke::new(0.5, Color32::from_gray(228))
+                                    })
+                                    .corner_radius(CornerRadius::same(18))
+                                    .inner_margin(Margin::symmetric(14, 10));
+                                let text_color = if message.mine { Color32::WHITE } else { INK };
+
+                                if message.mine {
+                                    ui.add_space((remaining - max_bubble_width).max(0.0));
+                                }
+                                bubble.show(ui, |ui| {
+                                    ui.set_max_width(max_bubble_width);
+                                    ui.label(RichText::new(&message.text).color(text_color));
+                                });
+                                if !message.mine {
+                                    ui.add_space((remaining - max_bubble_width).max(0.0));
+                                }
+                            });
+                            ui.add_space(9.0);
+                        }
+                    });
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let available = ui.available_width();
+                    let plus = ui.add_sized(
+                        Vec2::new(42.0, 46.0),
+                        egui::Button::new(RichText::new("＋").size(23.0).color(INK))
+                            .fill(Color32::WHITE)
+                            .stroke(Stroke::new(0.5, Color32::from_gray(225)))
+                            .corner_radius(23),
+                    );
+                    let _ = plus.clicked();
+
+                    let send_width = 48.0;
+                    let composer_width = (available - 42.0 - send_width - 16.0).max(40.0);
+                    let response = ui.add_sized(
+                        Vec2::new(composer_width, 46.0),
+                        TextEdit::singleline(input)
+                            .hint_text("Ketik pesan...")
+                            .desired_width(composer_width)
+                            .margin(Margin::symmetric(14, 10))
+                            .frame(true),
+                    );
+                    let send = ui.add_sized(
+                        Vec2::new(send_width, 46.0),
+                        egui::Button::new(RichText::new("➤").size(20.0).color(Color32::WHITE))
+                            .fill(BLUE)
+                            .corner_radius(23),
+                    );
+
+                    let enter = response.lost_focus()
+                        && ui.input(|state| state.key_pressed(egui::Key::Enter));
+                    if (send.clicked() || enter) && !input.trim().is_empty() {
+                        messages.push(Message {
+                            mine: true,
+                            text: input.trim().to_owned(),
+                        });
+                        input.clear();
+                    }
+                });
+            });
+    }
+
+    fn render(&mut self) {
+        let (Some(window), Some(state)) = (self.window.as_ref(), self.state.as_mut()) else {
+            return;
+        };
+        let raw = state.egui.take_egui_input(window);
+        let output = state.ctx.run(raw, |ctx| {
+            Self::draw_ui(ctx, &mut self.input, &mut self.messages);
+        });
+        state.egui.handle_platform_output(window, output.platform_output);
+
+        for (id, delta) in &output.textures_delta.set {
+            state.renderer.update_texture(&state.device, &state.queue, *id, delta);
+        }
+        let jobs = state.ctx.tessellate(output.shapes, output.pixels_per_point);
+        let size = window.inner_size();
+        let descriptor = ScreenDescriptor {
+            size_in_pixels: [size.width, size.height],
+            pixels_per_point: output.pixels_per_point,
+        };
+        let frame = match state.surface.get_current_texture() {
+            Ok(frame) => frame,
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                state.surface.configure(&state.device, &state.config);
+                window.request_redraw();
+                return;
+            }
+            Err(error) => {
+                log::error!("surface frame: {error}");
+                return;
+            }
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let mut encoder = state
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("kamera-native-ui"),
+            });
+        state
+            .renderer
+            .update_buffers(&state.device, &state.queue, &mut encoder, &jobs, &descriptor);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("kamera-chat-ui"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 244.0 / 255.0,
+                            g: 246.0 / 255.0,
+                            b: 249.0 / 255.0,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+            state
+                .renderer
+                .render(&mut pass.forget_lifetime(), &jobs, &descriptor);
+        }
+        state.queue.submit(Some(encoder.finish()));
+        frame.present();
+        for id in &output.textures_delta.free {
+            state.renderer.free_texture(id);
+        }
+    }
+}
+
 impl ApplicationHandler for App {
- fn resumed(&mut self,el:&ActiveEventLoop){if self.window.is_some(){return} let w=match el.create_window(Window::default_attributes().with_title("Chat")){Ok(w)=>Arc::new(w),Err(e)=>{log::error!("window: {e}");return}}; let instance=wgpu::Instance::default();let surface=match instance.create_surface(w.clone()){Ok(x)=>x,Err(e)=>{log::error!("surface: {e}");return}};let adapter=match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions{power_preference:wgpu::PowerPreference::HighPerformance,compatible_surface:Some(&surface),force_fallback_adapter:false})){Some(a)=>a,None=>{log::error!("No compatible GPU adapter");return}};let(device,queue)=match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(),None)){Ok(x)=>x,Err(e)=>{log::error!("device: {e}");return}};let size=w.inner_size();let caps=surface.get_capabilities(&adapter);let config=wgpu::SurfaceConfiguration{usage:wgpu::TextureUsages::RENDER_ATTACHMENT,format:caps.formats[0],width:size.width.max(1),height:size.height.max(1),present_mode:wgpu::PresentMode::Fifo,alpha_mode:caps.alpha_modes[0],view_formats:vec![],desired_maximum_frame_latency:2};surface.configure(&device,&config);let ctx=egui::Context::default();let egui=EguiWinit::new(ctx.clone(),egui::ViewportId::ROOT,w.as_ref(),Some(w.scale_factor() as f32),None,Some(2048));let renderer=Renderer::new(&device,config.format,None,1,false);self.state=Some(State{surface,device,queue,config,ctx,egui,renderer});self.window=Some(w.clone());w.request_redraw();}
- fn window_event(&mut self,el:&ActiveEventLoop,id:WindowId,event:WindowEvent){if let(Some(w),Some(s))=(self.window.as_ref(),self.state.as_mut()){let response=s.egui.on_window_event(w,&event);if response.repaint{w.request_redraw();}} match event{WindowEvent::CloseRequested=>el.exit(),WindowEvent::RedrawRequested=>self.render(),WindowEvent::Resized(sz)=>if let Some(s)=self.state.as_mut(){s.config.width=sz.width.max(1);s.config.height=sz.height.max(1);s.surface.configure(&s.device,&s.config);},_=>{}}let _=id;}
- fn about_to_wait(&mut self,_:&ActiveEventLoop){if let Some(w)=&self.window{w.request_redraw();}}
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let window = match event_loop.create_window(Window::default_attributes().with_title("Kamera")) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                log::error!("window creation: {error}");
+                return;
+            }
+        };
+        let instance = wgpu::Instance::default();
+        let surface = match instance.create_surface(window.clone()) {
+            Ok(surface) => surface,
+            Err(error) => {
+                log::error!("surface creation: {error}");
+                return;
+            }
+        };
+        let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        })) {
+            Some(adapter) => adapter,
+            None => {
+                log::error!("No compatible GPU adapter");
+                return;
+            }
+        };
+        let (device, queue) = match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None)) {
+            Ok(pair) => pair,
+            Err(error) => {
+                log::error!("GPU device: {error}");
+                return;
+            }
+        };
+        let size = window.inner_size();
+        let capabilities = surface.get_capabilities(&adapter);
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: capabilities.formats[0],
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: capabilities.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        surface.configure(&device, &config);
+
+        let context = egui::Context::default();
+        let egui_state = EguiWinit::new(
+            context.clone(),
+            egui::ViewportId::ROOT,
+            window.as_ref(),
+            Some(window.scale_factor() as f32),
+            None,
+            Some(2048),
+        );
+        let renderer = Renderer::new(&device, config.format, None, 1, false);
+        self.state = Some(State {
+            surface,
+            device,
+            queue,
+            config,
+            ctx: context,
+            egui: egui_state,
+            renderer,
+        });
+        self.window = Some(window.clone());
+        window.request_redraw();
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if let (Some(window), Some(state)) = (self.window.as_ref(), self.state.as_mut()) {
+            let response = state.egui.on_window_event(window, &event);
+            if response.repaint {
+                window.request_redraw();
+            }
+        }
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::RedrawRequested => self.render(),
+            WindowEvent::Resized(size) => {
+                if let Some(state) = self.state.as_mut() {
+                    state.config.width = size.width.max(1);
+                    state.config.height = size.height.max(1);
+                    state.surface.configure(&state.device, &state.config);
+                }
+            }
+            _ => {}
+        }
+        let _ = id;
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(window) = self.window.as_ref() {
+            window.request_redraw();
+        }
+    }
 }
-#[cfg(target_os="android")] #[no_mangle] fn android_main(app:AndroidApp){android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Trace));let event=EventLoop::builder().with_android_app(app).build().expect("event loop");let _=event.run_app(&mut App::new());}
-#[cfg(not(target_os="android"))] fn main(){EventLoop::new().expect("event loop").run_app(&mut App::new()).expect("run");}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+fn android_main(app: AndroidApp) {
+    android_logger::init_once(
+        android_logger::Config::default().with_max_level(log::LevelFilter::Trace),
+    );
+    let event_loop = EventLoop::builder()
+        .with_android_app(app)
+        .build()
+        .expect("create Android event loop");
+    if let Err(error) = event_loop.run_app(&mut App::new()) {
+        log::error!("event loop: {error}");
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn main() {
+    EventLoop::new()
+        .expect("create event loop")
+        .run_app(&mut App::new())
+        .expect("run event loop");
+}
