@@ -1,4 +1,4 @@
-use egui::{Color32, CornerRadius, Frame, Margin, Stroke, Visuals};
+use egui::{Color32, Frame, Margin, Rounding, Stroke, Visuals};
 
 pub const PAGE: Color32 = Color32::from_rgb(244, 246, 249);
 pub const BLUE: Color32 = Color32::from_rgb(37, 99, 235);
@@ -19,21 +19,21 @@ pub fn apply(ctx: &egui::Context) {
 }
 
 pub fn bubble(mine: bool) -> Frame {
-    Frame::new()
+    Frame::none()
         .fill(if mine { BLUE } else { Color32::WHITE })
         .stroke(if mine {
             Stroke::NONE
         } else {
             Stroke::new(0.5, Color32::from_gray(228))
         })
-        .corner_radius(CornerRadius::same(BUBBLE_RADIUS))
-        .inner_margin(Margin::symmetric(14, 10))
+        .rounding(Rounding::same(BUBBLE_RADIUS as f32))
+        .inner_margin(Margin::symmetric(14.0, 10.0))
 }
 
 pub fn composer() -> Frame {
-    Frame::new()
+    Frame::none()
         .fill(Color32::WHITE)
         .stroke(Stroke::new(0.5, Color32::from_gray(225)))
-        .corner_radius(CornerRadius::same(COMPOSER_RADIUS))
-        .inner_margin(Margin::symmetric(6, 4))
+        .rounding(Rounding::same(COMPOSER_RADIUS as f32))
+        .inner_margin(Margin::symmetric(6.0, 4.0))
 }

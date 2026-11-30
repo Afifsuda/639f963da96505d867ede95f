@@ -2,7 +2,7 @@
 use egui::{FontId, Ui};
 
 pub fn measure(ui: &Ui, text: &str) -> f32 {
-    ui.fonts_mut(|fonts| {
+    ui.fonts(|fonts| {
         fonts
             .layout_no_wrap(
                 text.to_owned(),

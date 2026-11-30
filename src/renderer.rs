@@ -11,16 +11,20 @@ use crate::{
 pub fn draw_ui(ctx: &egui::Context, input: &mut ChatInput, messages: &mut Vec<Message>) {
     style::apply(ctx);
     egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(PAGE).inner_margin(Margin::same(14)))
+        .frame(
+            egui::Frame::none()
+                .fill(PAGE)
+                .inner_margin(Margin::same(14.0)),
+        )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("●").color(BLUE).size(18.0));
                 ui.heading("Kamera");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    egui::Frame::new()
+                    egui::Frame::none()
                         .fill(Color32::WHITE)
-                        .corner_radius(12)
-                        .inner_margin(Margin::symmetric(8, 4))
+                        .rounding(egui::Rounding::same(12.0))
+                        .inner_margin(Margin::symmetric(8.0, 4.0))
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(format!("{} MSG • NATIVE GPU", messages.len()))
@@ -63,7 +67,7 @@ pub fn draw_ui(ctx: &egui::Context, input: &mut ChatInput, messages: &mut Vec<Me
                     egui::Button::new(RichText::new("＋").size(23.0).color(INK))
                         .fill(Color32::WHITE)
                         .stroke(Stroke::new(0.5, Color32::from_gray(225)))
-                        .corner_radius(23),
+                        .rounding(egui::Rounding::same(23.0)),
                 );
                 ui.add_space(8.0);
                 let capsule_width = (available - 50.0).max(80.0);
@@ -78,7 +82,7 @@ pub fn draw_ui(ctx: &egui::Context, input: &mut ChatInput, messages: &mut Vec<Me
                                 .hint_text("Ketik pesan...")
                                 .desired_width(text_width)
                                 .min_size(Vec2::new(text_width, 38.0))
-                                .margin(Margin::symmetric(8, 8))
+                                .margin(Margin::symmetric(8.0, 8.0))
                                 .frame(false)
                                 .show(ui),
                         );
@@ -89,7 +93,7 @@ pub fn draw_ui(ctx: &egui::Context, input: &mut ChatInput, messages: &mut Vec<Me
                                     RichText::new("➤").size(19.0).color(Color32::WHITE),
                                 )
                                 .fill(BLUE)
-                                .corner_radius(19),
+                                .rounding(egui::Rounding::same(19.0)),
                             )
                             .clicked();
                     });
@@ -146,7 +150,7 @@ pub fn draw_ui(ctx: &egui::Context, input: &mut ChatInput, messages: &mut Vec<Me
                         if let Some((moves_start, pointer_pos)) = dragged {
                             let moving = output
                                 .galley
-                                .cursor_from_pos((pointer_pos - output.galley_pos).to_vec2());
+                                .cursor_from_pos(pointer_pos - output.galley_pos);
                             let fixed = if moves_start { end } else { start };
                             output.state.cursor.set_range(Some(if moves_start {
                                 egui::text::CursorRange::two(moving, fixed)
