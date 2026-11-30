@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use egui_wgpu::{Renderer, ScreenDescriptor};
 use egui_winit::State as EguiWinit;
@@ -14,11 +14,18 @@ use winit::{
 use crate::shaders::Backdrop;
 use crate::{chat_data, input::ChatInput, renderer};
 
+#[cfg(target_os = "android")]
+type PlatformContext = AndroidApp;
+#[cfg(not(target_os = "android"))]
+type PlatformContext = ();
+
 struct App {
+    platform: PlatformContext,
     window: Option<Arc<Window>>,
     state: Option<State>,
     input: ChatInput,
     messages: Vec<chat_data::Message>,
+    copied_gpu_error: Option<String>,
 }
 
 struct State {
@@ -30,25 +37,42 @@ struct State {
     egui: EguiWinit,
     renderer: Renderer,
     backdrop: Backdrop,
+    gpu_error: Arc<Mutex<Option<String>>>,
 }
 
 impl App {
-    fn new() -> Self {
+    fn new(platform: PlatformContext) -> Self {
         Self {
+            platform,
             window: None,
             state: None,
             input: ChatInput::default(),
             messages: chat_data::initial_messages(),
+            copied_gpu_error: None,
         }
     }
 
     fn render(&mut self) {
+        let platform = &self.platform;
         let (Some(window), Some(state)) = (self.window.as_ref(), self.state.as_mut()) else {
             return;
         };
         let raw = state.egui.take_egui_input(window);
+        let gpu_error = state.gpu_error.lock().ok().and_then(|error| error.clone());
+        if let Some(error) = gpu_error.as_ref() {
+            if self.copied_gpu_error.as_ref() != Some(error) {
+                report_error(platform, error);
+                state.ctx.copy_text(error.clone());
+                self.copied_gpu_error = Some(error.clone());
+            }
+        }
         let output = state.ctx.run(raw, |ctx| {
-            renderer::draw_ui(ctx, &mut self.input, &mut self.messages);
+            renderer::draw_ui(
+                ctx,
+                &mut self.input,
+                &mut self.messages,
+                gpu_error.as_deref(),
+            );
         });
         state
             .egui
@@ -73,12 +97,22 @@ impl App {
         let frame = match state.surface.get_current_texture() {
             Ok(frame) => frame,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                let message = "GPU surface was lost or outdated; it is being recreated.";
+                report_error(platform, message);
+                if let Ok(mut error) = state.gpu_error.lock() {
+                    *error = Some(message.into());
+                }
                 state.surface.configure(&state.device, &state.config);
                 window.request_redraw();
                 return;
             }
             Err(error) => {
-                log::error!("surface frame: {error}");
+                let message = format!("GPU surface frame failed: {error}");
+                report_error(platform, &message);
+                if let Ok(mut diagnostic) = state.gpu_error.lock() {
+                    *diagnostic = Some(message);
+                }
+                window.request_redraw();
                 return;
             }
         };
@@ -149,7 +183,7 @@ impl ApplicationHandler for App {
             match event_loop.create_window(Window::default_attributes().with_title("Kamera")) {
                 Ok(window) => Arc::new(window),
                 Err(error) => {
-                    log::error!("window creation: {error}");
+                    report_error(&self.platform, &format!("Window creation failed: {error}"));
                     return;
                 }
             };
@@ -157,36 +191,75 @@ impl ApplicationHandler for App {
         let surface = match instance.create_surface(window.clone()) {
             Ok(surface) => surface,
             Err(error) => {
-                log::error!("surface creation: {error}");
+                report_error(
+                    &self.platform,
+                    &format!("GPU surface creation failed: {error}"),
+                );
                 return;
             }
         };
-        let adapter =
-            match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
+        let request_adapter = |power_preference| {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference,
                 compatible_surface: Some(&surface),
                 force_fallback_adapter: false,
-            })) {
-                Some(adapter) => adapter,
-                None => {
-                    log::error!("No compatible GPU adapter");
-                    return;
-                }
-            };
+            }))
+        };
+        let adapter = request_adapter(wgpu::PowerPreference::HighPerformance)
+            .or_else(|| request_adapter(wgpu::PowerPreference::LowPower));
+        let adapter = match adapter {
+            Some(adapter) => adapter,
+            None => {
+                report_error(
+                    &self.platform,
+                    "No compatible GPU adapter was found using high-performance or low-power selection",
+                );
+                return;
+            }
+        };
         let (device, queue) = match pollster::block_on(
             adapter.request_device(&wgpu::DeviceDescriptor::default(), None),
         ) {
             Ok(pair) => pair,
             Err(error) => {
-                log::error!("GPU device: {error}");
+                report_error(
+                    &self.platform,
+                    &format!("GPU device creation failed: {error}"),
+                );
                 return;
             }
         };
+        let gpu_error = Arc::new(Mutex::new(None::<String>));
+        let error_slot = gpu_error.clone();
+        let redraw_window = Arc::downgrade(&window);
+        device.on_uncaptured_error(Box::new(move |error| {
+            let message = format!("Uncaptured wgpu error: {error}");
+            log::error!("{message}");
+            if let Ok(mut diagnostic) = error_slot.lock() {
+                *diagnostic = Some(message);
+            }
+            if let Some(window) = redraw_window.upgrade() {
+                window.request_redraw();
+            }
+        }));
         let size = window.inner_size();
         let capabilities = surface.get_capabilities(&adapter);
+        if capabilities.formats.is_empty() || capabilities.alpha_modes.is_empty() {
+            report_error(
+                &self.platform,
+                "GPU surface returned no supported pixel format or alpha mode",
+            );
+            return;
+        }
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: capabilities.formats[0],
+            format: capabilities
+                .formats
+                .iter()
+                .copied()
+                .find(wgpu::TextureFormat::is_srgb)
+                .or_else(|| capabilities.formats.first().copied())
+                .unwrap_or(capabilities.formats[0]),
             width: size.width.max(1),
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::Fifo,
@@ -215,6 +288,7 @@ impl ApplicationHandler for App {
             egui: egui_state,
             renderer,
             backdrop,
+            gpu_error,
         });
         self.window = Some(window.clone());
         window.request_redraw();
@@ -251,10 +325,10 @@ pub fn run_android(app: AndroidApp) {
         android_logger::Config::default().with_max_level(log::LevelFilter::Trace),
     );
     let event_loop = EventLoop::builder()
-        .with_android_app(app)
+        .with_android_app(app.clone())
         .build()
         .expect("create Android event loop");
-    if let Err(error) = event_loop.run_app(&mut App::new()) {
+    if let Err(error) = event_loop.run_app(&mut App::new(app)) {
         log::error!("event loop: {error}");
     }
 }
@@ -263,6 +337,59 @@ pub fn run_android(app: AndroidApp) {
 pub fn run_desktop() {
     EventLoop::new()
         .expect("create event loop")
-        .run_app(&mut App::new())
+        .run_app(&mut App::new(()))
         .expect("run event loop");
+}
+
+#[cfg(target_os = "android")]
+fn report_error(app: &AndroidApp, message: &str) {
+    log::error!("KAMERA_STARTUP_OR_GPU_ERROR: {message}");
+    if let Err(error) = copy_error_to_clipboard(app, message) {
+        log::error!("Could not copy the Kamera error to clipboard: {error}");
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn report_error(_platform: &PlatformContext, message: &str) {
+    log::error!("KAMERA_STARTUP_OR_GPU_ERROR: {message}");
+}
+
+#[cfg(target_os = "android")]
+fn copy_error_to_clipboard(app: &AndroidApp, message: &str) -> Result<(), String> {
+    use jni::{objects::JObject, objects::JValue, JavaVM};
+
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+        let service_name = env.new_string("clipboard")?;
+        let clipboard = env
+            .call_method(
+                &activity,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[JValue::Object(service_name.as_ref())],
+            )?
+            .l()?;
+        let label = env.new_string("Kamera GPU error")?;
+        let text = env.new_string(message)?;
+        let clip = env
+            .call_static_method(
+                "android/content/ClipData",
+                "newPlainText",
+                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                &[
+                    JValue::Object(label.as_ref()),
+                    JValue::Object(text.as_ref()),
+                ],
+            )?
+            .l()?;
+        env.call_method(
+            clipboard,
+            "setPrimaryClip",
+            "(Landroid/content/ClipData;)V",
+            &[JValue::Object(&clip)],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| error.to_string())
 }

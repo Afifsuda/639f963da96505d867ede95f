@@ -8,7 +8,12 @@ use crate::{
     style::{self, BLUE, INK, MUTED, PAGE},
 };
 
-pub fn draw_ui(ctx: &egui::Context, input: &mut ChatInput, messages: &mut Vec<Message>) {
+pub fn draw_ui(
+    ctx: &egui::Context,
+    input: &mut ChatInput,
+    messages: &mut Vec<Message>,
+    gpu_error: Option<&str>,
+) {
     style::apply(ctx);
     egui::CentralPanel::default()
         .frame(
@@ -34,6 +39,17 @@ pub fn draw_ui(ctx: &egui::Context, input: &mut ChatInput, messages: &mut Vec<Me
                         });
                 });
             });
+            if let Some(error) = gpu_error {
+                egui::Frame::none()
+                    .fill(Color32::from_rgb(255, 235, 235))
+                    .inner_margin(Margin::same(8.0))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("GPU error (copied): {error}"))
+                                .color(Color32::from_rgb(160, 20, 20)),
+                        );
+                    });
+            }
             ui.add_space(6.0);
 
             scroll::chat_area(ui, 54.0).show(ui, |ui| {

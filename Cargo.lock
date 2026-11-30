@@ -784,6 +784,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "egui-winit",
+ "jni",
  "log",
  "pollster",
  "wgpu",
