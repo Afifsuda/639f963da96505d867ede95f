@@ -356,17 +356,18 @@ fn report_error(_platform: &PlatformContext, message: &str) {
 
 #[cfg(target_os = "android")]
 fn copy_error_to_clipboard(app: &AndroidApp, message: &str) -> Result<(), String> {
-    use jni::{objects::JObject, objects::JValue, JavaVM};
+    use jni::{jni_sig, jni_str, objects::JValue, refs::Global, JavaVM};
 
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
     vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+        let activity_raw = app.activity_as_ptr().cast();
+        let activity = unsafe { env.as_cast_raw::<Global<jni::objects::JObject>>(&activity_raw)? };
         let service_name = env.new_string("clipboard")?;
         let clipboard = env
             .call_method(
-                &activity,
-                "getSystemService",
-                "(Ljava/lang/String;)Ljava/lang/Object;",
+                activity.as_ref(),
+                jni_str!("getSystemService"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
                 &[JValue::Object(service_name.as_ref())],
             )?
             .l()?;
@@ -374,9 +375,11 @@ fn copy_error_to_clipboard(app: &AndroidApp, message: &str) -> Result<(), String
         let text = env.new_string(message)?;
         let clip = env
             .call_static_method(
-                "android/content/ClipData",
-                "newPlainText",
-                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                jni_str!("android/content/ClipData"),
+                jni_str!("newPlainText"),
+                jni_sig!(
+                    "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"
+                ),
                 &[
                     JValue::Object(label.as_ref()),
                     JValue::Object(text.as_ref()),
@@ -384,9 +387,9 @@ fn copy_error_to_clipboard(app: &AndroidApp, message: &str) -> Result<(), String
             )?
             .l()?;
         env.call_method(
-            clipboard,
-            "setPrimaryClip",
-            "(Landroid/content/ClipData;)V",
+            &clipboard,
+            jni_str!("setPrimaryClip"),
+            jni_sig!("(Landroid/content/ClipData;)V"),
             &[JValue::Object(&clip)],
         )?;
         Ok(())
